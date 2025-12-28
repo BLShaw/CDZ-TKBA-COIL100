@@ -80,18 +80,32 @@ Building an **unsupervised multimodal learning system** capable of:
 *   **Demonstration**: Created `scripts/6_demo_generation.py` which now generates distinct, recognizable visual digits (via centroid decoding) from audio inputs, and vice-versa.
 *   **Audio Generation**: Implemented **Griffin-Lim** reconstruction to convert the generated spectrograms back into audible `.wav` files, proving the system can "speak" the digit it sees.
 
----
+### Phase 7: Scaling to COIL-100 & System Modernization
+**Goal:** Prove the architecture works on complex, real-world objects (COIL-100 dataset) rather than just simple digits, and modernize the codebase for high-performance research.
 
-## 3. Achievements So Far
+*   **Dataset Migration**:
+    *   Transitioned from MNIST/FSDD to **COIL-100** (100 distinct objects rotated 360 degrees).
+    *   Generated synthetic spoken labels using **Edge-TTS**, creating a robust Audio-Visual dataset with 100 classes.
 
-We have successfully built and tuned a full-scale unsupervised learning system.
+*   **Architectural Enhancements**:
+    *   **SimCLR / Contrastive Loss**: Partnered simple MSE autoencoders with **Hybrid SimCLR Training**. This forces the latent space to cluster "Object X Rotated" and "Object X Zoomed" together, creating semantic invariance crucial for 3D object recognition.
+    *   **Hierarchical TKBA (Deep ART)**: Implemented a dual-layer clustering system.
+        *   **Layer 1 (Instance)**: High vigilance (0.15) captures specific views.
+        *   **Layer 2 (Concept)**: Lower vigilance (0.35) groups instances into broad concepts.
+    *   **Vectorized GPU Acceleration**: Rewrote the core distance logic (`cim_torch`) to process thousands of nodes in parallel on the GPU, reducing epoch times from minutes to seconds.
+    *   **Generative Replay ("Dreaming")**: Implemented a sleep cycle where the brain "dreams" (decodes and re-learns) past memories to prevent catastrophic forgetting during long training runs.
 
-| Modality | Method | Accuracy | Clusters Created | Interpretation |
+*   **Final Results (COIL-100)**:
+    *   **Visual Accuracy (Unsupervised):** **90.35%** (Purity).
+    *   **Audio Accuracy (Unsupervised):** **90.33%** (Purity).
+    *   **Generative Recall:** Demonstrated robust "Hallucination" of images from sound (and vice versa) with high semantic accuracy.
+    *   **Efficiency:** The system now trains in <20 minutes on a T4/RTX 2080 GPU.
+
+### Phase 7 Detailed Evaluation Results
+
+| Modality | Method | Accuracy | Clusters | Interpretation |
 | :--- | :--- | :--- | :--- | :--- |
-| **Visual (MNIST)** | Linear Probe (Supervised) | **92.07%** | N/A | The Autoencoder learned excellent features. |
-| **Visual (MNIST)** | **TKBA Brain** (Unsupervised) | **89.96%** | ~3,028 | **Major Achievement**: Achieved nearly 90% unsupervised accuracy. The brain successfully clustered 60,000 digits with high purity. |
-| **Audio (FSDD)** | Linear Probe (Supervised) | **89.33%** | N/A | Good latent representation. |
-| **Audio (FSDD)** | **TKBA Brain** (Unsupervised) | **92.33%** | ~155 | The brain learned to distinguish spoken digits across different speakers with excellent robustness. |
-
-### Key Takeaway
-We moved from a simple prototype to a **mathematically rigorous, kernel-based topological learning system**. The system now behaves like a plastic neural substrate: it grows new neurons when it encounters novel information, refines existing ones when it sees familiar patterns.
+| **Visual (COIL-100)** | Supervised Baseline | **99.44%** | N/A | Theoretical limit (Linear Probe). |
+| **Visual (COIL-100)** | **TKBA Brain** (Unsupervised) | **90.35%** | 273 | Excellent clustering (Purity). |
+| **Audio (TTS)** | Supervised Baseline | **97.67%** | N/A | Theoretical limit (Linear Probe). |
+| **Audio (TTS)** | **TKBA Brain** (Unsupervised) | **90.33%** | 173 | Great clustering given noisy TTS variations. |

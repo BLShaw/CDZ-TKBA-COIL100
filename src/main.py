@@ -1,5 +1,3 @@
-# DEPRECATED
-
 import os
 import sys
 import subprocess
@@ -8,13 +6,12 @@ def main():
     print("=== Multimodal Brain Project Pipeline ===")
     print("This master script executes the pipeline steps in sequence.")
     
-    # Define scripts
     scripts = [
-        "scripts/1_prepare_data.py",
-        "scripts/2_generate_encodings.py",
-        "scripts/3_run_TKBA.py",
-        "scripts/4_evaluate.py",
-        "scripts/5_visualize.py"
+        "scripts/01_prepare_data.py",
+        "scripts/02_generate_encodings.py",
+        "scripts/03_run_TKBA.py",
+        "scripts/04_evaluate.py",
+        "scripts/05_visualize.py"
     ]
     
     enc_dir = os.path.join('data', 'encodings')

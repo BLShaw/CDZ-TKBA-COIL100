@@ -1,48 +1,147 @@
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
+from src.config import Config
 
-class Autoencoder(nn.Module):
-    def __init__(self, layers):
-        super(Autoencoder, self).__init__()
+class VisualAutoencoder(nn.Module):
+    def __init__(self):
+        super(VisualAutoencoder, self).__init__()
         
-        # Encoder
-        encoder_layers = []
-        for i in range(len(layers) - 1):
-            encoder_layers.append(nn.Linear(layers[i], layers[i+1]))
-            # Use ReLU for intermediate layers
-            encoder_layers.append(nn.ReLU())
-        self.encoder = nn.Sequential(*encoder_layers)
+        self.encoder = nn.Sequential(
+            nn.Conv2d(3, 32, kernel_size=3, stride=1, padding=1), 
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2), 
+            
+            nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2), 
+            
+            nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2), 
+            
+            nn.Conv2d(128, 256, kernel_size=3, stride=1, padding=1),
+            nn.BatchNorm2d(256),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2)  
+        )
         
-        # Decoder (Symmetric)
-        decoder_layers = []
-        reversed_layers = layers[::-1]
-        for i in range(len(reversed_layers) - 1):
-            decoder_layers.append(nn.Linear(reversed_layers[i], reversed_layers[i+1]))
-            if i == len(reversed_layers) - 2:
-                # Final layer: Sigmoid (assuming inputs are 0-1)
-                decoder_layers.append(nn.Sigmoid())
-            else:
-                # Hidden layers: ReLU
-                decoder_layers.append(nn.ReLU())
-                
-        self.decoder = nn.Sequential(*decoder_layers)
+        self.flatten_dim = 256 * 8 * 8
+        self.fc_enc = nn.Linear(self.flatten_dim, Config.VISUAL_LATENT_DIM)
+        
+        self.fc_dec = nn.Linear(Config.VISUAL_LATENT_DIM, self.flatten_dim)
+        
+        self.decoder = nn.Sequential(
+            nn.ConvTranspose2d(256, 128, kernel_size=2, stride=2), 
+            nn.ReLU(),
+            
+            nn.ConvTranspose2d(128, 64, kernel_size=2, stride=2), 
+            nn.ReLU(),
+            
+            nn.ConvTranspose2d(64, 32, kernel_size=2, stride=2), 
+            nn.ReLU(),
+            
+            nn.ConvTranspose2d(32, 3, kernel_size=2, stride=2), 
+            nn.Sigmoid() 
+        )
 
     def forward(self, x):
-        encoded = self.encoder(x)
-        decoded = self.decoder(encoded)
-        return encoded, decoded
+        x = self.encoder(x)
+        x = x.reshape(-1, self.flatten_dim)
+        encoded = self.fc_enc(x)
+        
+        encoded_norm = F.normalize(encoded, dim=1)
+        
+        x = self.fc_dec(encoded_norm)
+        x = x.reshape(-1, 256, 8, 8)
+        decoded = self.decoder(x)
+        
+        return encoded_norm, decoded
 
     def get_encoding(self, x):
         with torch.no_grad():
-            return self.encoder(x)
+            x = self.encoder(x)
+            x = x.reshape(-1, self.flatten_dim)
+            enc = self.fc_enc(x)
+            return F.normalize(enc, dim=1)
 
     def decode(self, encoding):
         with torch.no_grad():
-            # encoding might be numpy, convert to tensor
             if not isinstance(encoding, torch.Tensor):
                 encoding = torch.tensor(encoding).float()
-            # Check device of model
             device = next(self.parameters()).device
             encoding = encoding.to(device)
             
-            return self.decoder(encoding)
+            x = self.fc_dec(encoding)
+            x = x.reshape(-1, 256, 8, 8)
+            return self.decoder(x)
+
+class AudioAutoencoder(nn.Module):
+    def __init__(self):
+        super(AudioAutoencoder, self).__init__()
+        
+        self.encoder = nn.Sequential(
+            nn.Conv2d(1, 32, kernel_size=3, padding=1),
+            nn.BatchNorm2d(32),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2), 
+            
+            nn.Conv2d(32, 64, kernel_size=3, padding=1),
+            nn.BatchNorm2d(64),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2), 
+            
+            nn.Conv2d(64, 128, kernel_size=3, padding=1),
+            nn.BatchNorm2d(128),
+            nn.ReLU(),
+            nn.MaxPool2d(2, 2)  
+        )
+        
+        self.flatten_dim = 128 * 8 * 8
+        self.fc_enc = nn.Linear(self.flatten_dim, Config.AUDIO_LATENT_DIM)
+        
+        self.fc_dec = nn.Linear(Config.AUDIO_LATENT_DIM, self.flatten_dim)
+        
+        self.decoder = nn.Sequential(
+            nn.ConvTranspose2d(128, 64, kernel_size=2, stride=2), 
+            nn.ReLU(),
+            
+            nn.ConvTranspose2d(64, 32, kernel_size=2, stride=2), 
+            nn.ReLU(),
+            
+            nn.ConvTranspose2d(32, 1, kernel_size=2, stride=2), 
+            nn.Sigmoid()
+        )
+
+    def forward(self, x):
+        x = self.encoder(x)
+        x = x.reshape(-1, self.flatten_dim)
+        encoded = self.fc_enc(x)
+        
+        encoded_norm = F.normalize(encoded, dim=1)
+        
+        x = self.fc_dec(encoded_norm)
+        x = x.reshape(-1, 128, 8, 8)
+        decoded = self.decoder(x)
+        return encoded_norm, decoded
+
+    def get_encoding(self, x):
+        with torch.no_grad():
+            x = self.encoder(x)
+            x = x.reshape(-1, self.flatten_dim)
+            enc = self.fc_enc(x)
+            return F.normalize(enc, dim=1)
+
+    def decode(self, encoding):
+        with torch.no_grad():
+            if not isinstance(encoding, torch.Tensor):
+                encoding = torch.tensor(encoding).float()
+            device = next(self.parameters()).device
+            encoding = encoding.to(device)
+            
+            x = self.fc_dec(encoding)
+            x = x.reshape(-1, 128, 8, 8)
+            return self.decoder(x)

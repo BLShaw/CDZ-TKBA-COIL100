@@ -22,7 +22,6 @@ class ClusterCorrelation:
         else:
              temporal_weight = 0
 
-        # Apply penalty to prevent super-cluster dominance
         correlation_update = Config.CE_LEARNING_RATE * temporal_weight * new_packet.strength * q_packet.strength * penalty
 
         self.connections[new_packet.cluster.name] += correlation_update

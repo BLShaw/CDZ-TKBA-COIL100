@@ -38,6 +38,16 @@ class Brain:
             self.build_nrnd_indexes(force=True)
             print("====== End cleanup ======")
 
+    def consolidate_memory(self):
+        print(">> Consolidating Memory...")
+        for cortex in self.cortices.values():
+            cortex.consolidate()
+        db.cleanup()
+
+    def dream_cycle(self, num_dreams=5):
+        for cortex in self.cortices.values():
+            cortex.dream(num_dreams=num_dreams)
+
     def create_new_nodes(self):
         if self.timestep % Config.BRN_NEURAL_GROWTH_FREQUENCY == 0:
             print("====== Start neural growth =====")
@@ -49,3 +59,5 @@ class Brain:
         if force or self.timestep % Config.NRND_BUILD_FREQUENCY == 0:
             for cortex in self.cortices.values():
                 cortex.node_manager.build_nrnd_index()
+                if hasattr(cortex, 'l2_manager'):
+                    cortex.l2_manager.build_nrnd_index()

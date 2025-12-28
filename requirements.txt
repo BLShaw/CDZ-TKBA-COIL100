@@ -4,3 +4,7 @@ numpy
 scipy
 matplotlib
 librosa
+edge-tts
+opencv-python
+Pillow
+tqdm

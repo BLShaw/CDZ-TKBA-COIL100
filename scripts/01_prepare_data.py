@@ -1,191 +1,251 @@
 import sys
 import os
+import glob
+import subprocess
 import shutil
+import zipfile
+import asyncio
 import numpy as np
 import torch
+import requests
+import cv2
+import scipy.io.wavfile as wav
 import scipy.signal
+import librosa
+import edge_tts
+from tqdm import tqdm
 import matplotlib.pyplot as plt
-from datasets import load_dataset
-from gtts import gTTS
-from pydub import AudioSegment
-import io
-from torchvision import transforms
-from PIL import Image
 
-# Add project root to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from src.config import Config
 
-def prepare_data():
-    print("=== Step 1: Preparing COIL-100 + gTTS Data ===")
-    
-    # Paths
-    root_dir = 'data'
-    processed_dir = os.path.join(root_dir, 'processed')
-    spectrograms_dir = os.path.join(root_dir, 'spectrograms')
-    
-    # Clean previous data
-    if os.path.exists(processed_dir): shutil.rmtree(processed_dir)
-    if os.path.exists(spectrograms_dir): shutil.rmtree(spectrograms_dir)
-    
-    os.makedirs(processed_dir, exist_ok=True)
-    os.makedirs(spectrograms_dir, exist_ok=True)
-    os.makedirs(os.path.join(spectrograms_dir, 'train'), exist_ok=True)
-    os.makedirs(os.path.join(spectrograms_dir, 'test'), exist_ok=True)
+DATA_DIR = 'data'
+RAW_DIR = os.path.join(DATA_DIR, 'raw')
+PROCESSED_DIR = os.path.join(DATA_DIR, 'processed')
+SPECTROGRAMS_DIR = os.path.join(DATA_DIR, 'spectrograms')
+AUDIO_RAW_DIR = os.path.join(DATA_DIR, 'audio_raw')
+COIL_URL = "https://huggingface.co/datasets/BrokenLawShaw/coil-100-labeled/resolve/main/data.zip"
+COIL_ZIP_PATH = os.path.join(RAW_DIR, 'coil-100-labeled.zip')
+EXTRACT_DIR = os.path.join(RAW_DIR, 'coil-100-extracted')
 
-    # --- 1. COIL-100 (Visual) ---
-    print("\n[Visual] Loading COIL-100 from Hugging Face...")
-    ds = load_dataset("BrokenLawShaw/coil-100-labeled", split="train") # It usually comes as one split
+VOICES = [
+    'en-US-AriaNeural', 
+    'en-US-GuyNeural', 
+    'en-US-JennyNeural', 
+    'en-GB-SoniaNeural', 
+    'en-GB-RyanNeural'
+]
+RATES = ['+0%', '+10%', '-10%']
+
+def ensure_dirs():
+    for d in [DATA_DIR, RAW_DIR, PROCESSED_DIR, SPECTROGRAMS_DIR, AUDIO_RAW_DIR]:
+        os.makedirs(d, exist_ok=True)
+
+def download_file(url, dest):
+    if os.path.exists(dest):
+        print(f"File {dest} already exists. Skipping download.")
+        return
+    print(f"Downloading {url} to {dest}...")
+    try:
+        response = requests.get(url, stream=True)
+        response.raise_for_status()
+        total_size = int(response.headers.get('content-length', 0))
+        block_size = 1024
+        with open(dest, 'wb') as f, tqdm(total=total_size, unit='iB', unit_scale=True) as bar:
+            for data in response.iter_content(block_size):
+                bar.update(len(data))
+                f.write(data)
+    except Exception as e:
+        print(f"Download failed: {e}")
+        sys.exit(1)
+
+def unzip_file(zip_path, extract_to):
+    if os.path.exists(extract_to) and os.listdir(extract_to):
+        print(f"Directory {extract_to} not empty. Skipping extraction.")
+        return
+    print(f"Extracting {zip_path}...")
+    try:
+        with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+            zip_ref.extractall(extract_to)
+    except zipfile.BadZipFile:
+        print("Error: The zip file is corrupted. Please delete it and try again.")
+        sys.exit(1)
+
+def process_images():
+    print("=== Processing Images ===")
     
-    print(f"  Loaded {len(ds)} images.")
+    image_files = []
+    for root, dirs, files in os.walk(EXTRACT_DIR):
+        for file in files:
+            if file.lower().endswith('.png'):
+                image_files.append(os.path.join(root, file))
     
-    # Get Label Names from ClassLabel feature
-    if hasattr(ds.features['label'], 'names'):
-        label_names = ds.features['label'].names
-    else:
-        # Fallback if not ClassLabel (unlikely given inspection)
-        label_names = [str(i) for i in range(100)]
-        
-    # Resize transform
-    resize_transform = transforms.Resize((64, 64))
+    print(f"Found {len(image_files)} images.")
     
-    # Lists
-    images = []
+    if len(image_files) == 0:
+        print("No images found! Check extraction.")
+        return [], [], {}
+
+    data = []
     labels = []
+    label_map = {} 
     
-    print("  Processing Images...")
-    for item in ds:
-        img = item['image']
-        label_idx = item['label'] 
-        label_str = label_names[label_idx] # Convert int to string name
+    for img_path in tqdm(image_files, desc="Processing Images"):
+        filename = os.path.basename(img_path)
         
-        # Resize
-        img = resize_transform(img)
-        img_np = np.array(img) # (64, 64, 3)
-        
-        # Normalize [0, 1]
-        img_np = img_np.astype(np.float32) / 255.0
-        
-        # Channel first for PyTorch consistency? 
-        # Config implies flattened. Standard AE usually takes (N, D).
-        # We will save as (64, 64, 3) in numpy, then flatten later.
-        # Wait, PyTorch prefers (C, H, W).
-        img_np = np.transpose(img_np, (2, 0, 1)) # (3, 64, 64)
-        
-        images.append(img_np)
-        labels.append(label_str)
-        
-    X_all = np.array(images)
-    y_all = np.array(labels)
-    
-    # Split Train/Test (Random 80/20)
-    indices = np.arange(len(X_all))
-    np.random.shuffle(indices)
-    split_idx = int(len(X_all) * 0.8)
-    
-    train_idx, test_idx = indices[:split_idx], indices[split_idx:]
-    
-    X_train, X_test = X_all[train_idx], X_all[test_idx]
-    y_train, y_test = y_all[train_idx], y_all[test_idx]
-    
-    np.save(os.path.join(processed_dir, 'visual_train_data.npy'), X_train)
-    np.save(os.path.join(processed_dir, 'visual_train_labels.npy'), y_train)
-    np.save(os.path.join(processed_dir, 'visual_test_data.npy'), X_test)
-    np.save(os.path.join(processed_dir, 'visual_test_labels.npy'), y_test)
-    
-    print(f"  Saved Visual: Train {X_train.shape}, Test {X_test.shape}")
-    
-    # --- 2. gTTS (Audio) ---
-    print("\n[Audio] Generating Synthetic Audio (gTTS)...")
-    unique_labels = sorted(list(set(labels)))
-    print(f"  Found {len(unique_labels)} unique labels.")
-    
-    audio_data_train = []
-    audio_labels_train = []
-    audio_data_test = []
-    audio_labels_test = []
-    
-    # We generate a few variations per label to mimic a dataset
-    VARIATIONS = 5 # Generate 5 times (maybe gTTS is deterministic, so we add noise or speed?)
-    # gTTS is deterministic for same text.
-    # To add variation, we can add noise or shift pitch/speed using pydub.
-    
-    for label in unique_labels:
-        # Generate base audio
-        tts = gTTS(text=label, lang='en')
-        mp3_fp = io.BytesIO()
-        tts.write_to_fp(mp3_fp)
-        mp3_fp.seek(0)
-        
-        base_audio = AudioSegment.from_file(mp3_fp, format="mp3")
-        
-        # Create variations
-        for i in range(VARIATIONS):
-            # 1. Base
-            # 2. Slower (manual stretch not easy in pydub without artifacts, maybe just Pitch shift)
-            # Simple approach: Add random noise to spectrogram or raw audio
+        parent_dir = os.path.basename(os.path.dirname(img_path))
+        if parent_dir == 'coil-100-extracted': 
+            name_no_ext = os.path.splitext(filename)[0]
+            if '__' in name_no_ext:
+                class_name = name_no_ext.split('__')[0]
+            else:
+                parts = name_no_ext.split('_')
+                if parts[-1].isdigit():
+                    class_name = "_".join(parts[:-1])
+                else:
+                    class_name = name_no_ext 
+        else:
+            class_name = parent_dir
             
-            # Convert to numpy
-            samples = np.array(base_audio.get_array_of_samples()).astype(np.float32)
-            rate = base_audio.frame_rate
+        if class_name not in label_map:
+            label_map[class_name] = len(label_map)
             
-            # Add Noise
-            if i > 0:
-                noise_amp = 0.05 * np.max(np.abs(samples))
-                noise = np.random.normal(0, noise_amp, samples.shape)
-                samples = samples + noise
+        label_idx = label_map[class_name]
+        
+        try:
+            img = cv2.imread(img_path)
+            if img is None:
+                print(f"Warning: Could not read image {img_path}")
+                continue
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+            img = cv2.resize(img, (Config.IMG_SIZE, Config.IMG_SIZE))
             
-            # Spectrogram
-            f_freq, t_time, Sxx = scipy.signal.spectrogram(samples, fs=rate, nperseg=256, noverlap=128)
-            Sxx = np.log(Sxx + 1e-10)
+            img = img.astype(np.float32) / 255.0
+            img = np.transpose(img, (2, 0, 1)) 
             
-            # Normalize [0, 1]
-            s_min, s_max = Sxx.min(), Sxx.max()
+            data.append(img)
+            labels.append(label_idx)
+        except Exception as e:
+            print(f"Error reading {img_path}: {e}")
+
+    if not data:
+        return [], [], {}
+
+    X = np.stack(data)
+    y = np.array(labels)
+    
+    print(f"Processed shape: {X.shape}")
+    print(f"Unique classes: {len(label_map)}")
+    
+    return X, y, label_map
+
+async def generate_audio_for_label(text, output_path, voice, rate, semaphore):
+    async with semaphore:
+        try:
+            communicate = edge_tts.Communicate(text, voice, rate=rate)
+            await communicate.save(output_path)
+        except Exception as e:
+            print(f"Failed to generate {output_path}: {e}")
+
+async def process_audio(label_map):
+    print("=== Generating Audio (TTS) ===")
+    
+    if not label_map:
+        print("No labels to generate audio for.")
+        return
+        
+    generated_files = []
+    tasks = []
+    
+    semaphore = asyncio.Semaphore(20) 
+    
+    for class_name, class_idx in label_map.items():
+        spoken_text = class_name.replace('_', ' ')
+        
+        for v_idx, voice in enumerate(VOICES):
+            for r_idx, rate in enumerate(RATES):
+                fname = f"{class_idx}_{v_idx}_{r_idx}.mp3"
+                fpath = os.path.join(AUDIO_RAW_DIR, fname)
+                
+                if not os.path.exists(fpath) or os.path.getsize(fpath) < 100:
+                    tasks.append(generate_audio_for_label(spoken_text, fpath, voice, rate, semaphore))
+                
+                generated_files.append((fpath, class_idx))
+    
+    if tasks:
+        print(f"Generating {len(tasks)} audio files with concurrency limit...")
+        for f in tqdm(asyncio.as_completed(tasks), total=len(tasks), desc="TTS Generation"):
+            await f
+    else:
+        print("All audio files already exist.")
+        
+    print("=== Processing Audio to Spectrograms ===")
+    audio_data = []
+    audio_labels = []
+    
+    import warnings
+    warnings.filterwarnings("ignore", category=UserWarning)
+    warnings.filterwarnings("ignore", category=FutureWarning)
+    
+    for fpath, label in tqdm(generated_files, desc="Spectrograms"):
+        if not os.path.exists(fpath):
+             continue
+            
+        try:
+            try:
+                y, sr = librosa.load(fpath, sr=None)
+            except Exception:
+                continue
+
+            y, _ = librosa.effects.trim(y)
+            
+            if len(y) < 100: continue
+            
+            S = librosa.feature.melspectrogram(y=y, sr=sr, n_mels=64)
+            S_db = librosa.power_to_db(S, ref=np.max)
+            
+            s_min, s_max = S_db.min(), S_db.max()
             if s_max - s_min > 0:
-                Sxx = (Sxx - s_min) / (s_max - s_min)
+                S_norm = (S_db - s_min) / (s_max - s_min)
             else:
-                Sxx = np.zeros_like(Sxx)
+                S_norm = np.zeros_like(S_db)
                 
-            # Resize to 64x64
-            # Input Sxx shape is (Freq, Time).
-            Sxx_t = torch.tensor(Sxx).unsqueeze(0).unsqueeze(0)
-            Sxx_t = torch.nn.functional.interpolate(Sxx_t, size=(64, 64), mode='bilinear', align_corners=False)
-            spec_np = Sxx_t.squeeze().numpy() # 64x64
+            S_t = torch.tensor(S_norm).unsqueeze(0).unsqueeze(0) 
+            S_resized = torch.nn.functional.interpolate(S_t, size=(64, 64), mode='bilinear', align_corners=False)
             
-            # Save
-            # We add to both lists based on split? 
-            # Ideally we want class balance.
-            # Let's put 4 in train, 1 in test
+            audio_data.append(S_resized.squeeze().numpy())
+            audio_labels.append(label)
             
-            spec_tensor_np = Sxx_t.numpy() # (1, 64, 64)
+        except Exception:
+            pass
             
-            if i < 4:
-                audio_data_train.append(spec_tensor_np)
-                audio_labels_train.append(label)
-                # Save visualization
-                plt.imsave(os.path.join(spectrograms_dir, 'train', f'{label}_{i}.png'), spec_np, cmap='gray')
-                np.save(os.path.join(spectrograms_dir, 'train', f'{label}_{i}.npy'), spec_np)
-            else:
-                audio_data_test.append(spec_tensor_np)
-                audio_labels_test.append(label)
-                plt.imsave(os.path.join(spectrograms_dir, 'test', f'{label}_{i}.png'), spec_np, cmap='gray')
-                np.save(os.path.join(spectrograms_dir, 'test', f'{label}_{i}.npy'), spec_np)
-                
-        print(f"  Processed '{label}'", end='\r')
+    if len(audio_data) > 0:
+        X_audio = np.stack(audio_data)
+        y_audio = np.array(audio_labels)
+        X_audio = X_audio[:, np.newaxis, :, :]
         
-    print(f"\n  Done generating audio.")
+        print(f"Audio shape: {X_audio.shape}")
+        
+        np.save(os.path.join(PROCESSED_DIR, 'audio_data.npy'), X_audio)
+        np.save(os.path.join(PROCESSED_DIR, 'audio_labels.npy'), y_audio)
+    else:
+        print("Failed to generate audio data.")
+
+def main():
+    ensure_dirs()
     
-    # Save Aggregated Audio
-    X_a_train = np.concatenate(audio_data_train, axis=0)
-    y_a_train = np.array(audio_labels_train)
-    X_a_test = np.concatenate(audio_data_test, axis=0)
-    y_a_test = np.array(audio_labels_test)
+    download_file(COIL_URL, COIL_ZIP_PATH)
+    unzip_file(COIL_ZIP_PATH, EXTRACT_DIR)
     
-    np.save(os.path.join(processed_dir, 'audio_train_data.npy'), X_a_train)
-    np.save(os.path.join(processed_dir, 'audio_train_labels.npy'), y_a_train)
-    np.save(os.path.join(processed_dir, 'audio_test_data.npy'), X_a_test)
-    np.save(os.path.join(processed_dir, 'audio_test_labels.npy'), y_a_test)
+    X_vis, y_vis, label_map = process_images()
     
-    print(f"  Saved Audio: Train {X_a_train.shape}, Test {X_a_test.shape}")
+    if len(X_vis) > 0:
+        np.save(os.path.join(PROCESSED_DIR, 'visual_data.npy'), X_vis)
+        np.save(os.path.join(PROCESSED_DIR, 'visual_labels.npy'), y_vis)
+        np.save(os.path.join(PROCESSED_DIR, 'label_map.npy'), label_map)
+        
+    if label_map:
+        asyncio.run(process_audio(label_map))
 
 if __name__ == "__main__":
-    prepare_data()
+    main()

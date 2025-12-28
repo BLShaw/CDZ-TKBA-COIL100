@@ -1,12 +1,17 @@
 # Multimodal Brain Project - Execution Guide
 
-This project simulates a decoupled multimodal learning architecture using MNIST (Visual) and Free Spoken Digit Dataset (Audio). The pipeline is split into distinct stages for data preparation, encoding generation, simulation, evaluation, and visualization.
+This project implements a **Decoupled Multimodal Unsupervised Learning Architecture** designed for real-world agents. It uses **COIL-100** (3D Object Vision) and **Synthetic Spoken Labels** (Audio) to demonstrate robust unsupervised grounding, clustering, and generative recall.
+
+## Key Features
+*   **Hierarchical TKBA:** Dual-layer Topological Kernel Bayesian ART for instance and concept clustering.
+*   **SimCLR Encodings:** Hybrid Contrastive + MSE Autoencoders for semantically invariant latent spaces.
+*   **GPU Acceleration:** Vectorized distance kernels for high-performance simulation.
+*   **Generative Replay:** "Dreaming" cycles to consolidate memory and prevent forgetting.
 
 ## Prerequisites
 
 1.  **Python 3.8+** installed.
-2.  **Git** installed (required for downloading FSDD).
-3.  **CUDA-capable GPU** (Recommended for faster training and simulation).
+2.  **CUDA-capable GPU** 
 
 ## Setup
 
@@ -21,21 +26,21 @@ This project simulates a decoupled multimodal learning architecture using MNIST 
 Run the following scripts in sequence from the project root directory:
 
 ### 1. Prepare Data
-Downloads datasets (MNIST, FSDD), trims audio silence, generates spectrograms, and saves processed data.
+Downloads the COIL-100 dataset and generates synthetic spoken audio labels (TTS).
 ```bash
 python scripts/01_prepare_data.py
 ```
-*   **Output**: `data/processed/*.npy`, `data/spectrograms/train/*.npy`, `data/spectrograms/test/*.npy`
+*   **Output**: `data/processed/*.npy`, `data/audio_raw/*.wav`
 
 ### 2. Generate Encodings
-Trains Autoencoders for both Visual (MNIST) and Audio (FSDD) modalities on the full datasets, then generates latent embeddings (encodings).
+Trains **Hybrid Autoencoders** (SimCLR + MSE) on the GPU. This forces the model to learn object invariance (rotation/zoom) while maintaining reconstruction capability.
 ```bash
 python scripts/02_generate_encodings.py
 ```
-*   **Output**: `data/encodings/*.npy` (Train/Test encodings and labels)
+*   **Output**: `data/encodings/*.npy` (Normalized Latent Vectors)
 
 ### 3. Run TKBA Learning (Simulation)
-Runs the core Brain simulation using **Topological Kernel Bayesian ART (TKBA)**. It initializes Cortices, feeds paired encodings (Visual + Audio), and allows the Brain to learn topology (Nodes/Clusters) and associations (CDZ) dynamically.
+Runs the core Brain simulation. It initializes Hierarchical Cortices (L1/L2), feeds paired encodings, and learns topology dynamically using **Vectorized TKBA**. Includes "Dreaming" cycles for memory consolidation.
 ```bash
 python scripts/03_run_TKBA.py
 ```
@@ -43,42 +48,29 @@ python scripts/03_run_TKBA.py
 
 ### 4. Evaluate
 Performs two types of evaluation:
-1.  **Supervised**: Linear probe (Logistic Regression) on raw encodings to verify embedding quality.
-2.  **Unsupervised**: Passes the full test set through the trained Brain, maps activated clusters to labels, and calculates clustering accuracy.
+1.  **Supervised**: Linear probe to verify latent quality (~99% accuracy).
+2.  **Unsupervised**: Passes test data through the frozen Brain to measure clustering **Purity** and **Homogeneity**.
+    *   *Target:* ~90% Visual, ~85%+ Audio.
 ```bash
 python scripts/04_evaluate.py
 ```
 
 ### 5. Visualize
-Generates t-SNE plots to visualize the latent spaces of the Visual and Audio modalities (Train and Test splits).
+Generates high-resolution t-SNE plots to visualize the semantic separation in the latent spaces.
 ```bash
 python scripts/05_visualize.py
 ```
-*   **Output**: `data/plots/visual_train_tsne.png`, `data/plots/visual_test_tsne.png`, `data/plots/audio_train_tsne.png`, `data/plots/audio_test_tsne.png`
+*   **Output**: `data/plots/*.png`
 
-### 6. Hyperparameter Tuning
-Optimizes the TKBA parameters (Sigma, Vigilance) for your specific environment to maximize unsupervised clustering accuracy.
+### 6. Hyperparameter Tuning (Optional)
+Optimizes TKBA parameters (Sigma, Vigilance) for new datasets.
 ```bash
 python scripts/06_tune_hyperparams.py
 ```
-*   **Output**: `src/best_config_found.py` (which you can manually merge into `src/config.py`)
 
 ### 7. Generative Demonstration
-Demonstrates the system's "Generative Recall" capability. It takes an input image/sound, finds the associated cluster in the other modality via the CDZ, and reconstructs the output (Image or Audio/Spectrogram).
+Demonstrates the system's **Associative Memory**. It takes an input image, "hallucinates" the corresponding sound via the CDZ, and vice versa.
 ```bash
 python scripts/07_demo_generation.py
 ```
 *   **Output**: `data/demo_outputs/*.png`, `data/demo_outputs/*.wav`
-
-### 8. Refine Associations (Highly Recommended)
-Runs a "Freeze & Associate" phase using **Competitive Hebbian Learning**. It freezes the learned nodes and re-trains the associations with a very low learning rate to fix any potential initial label misalignments.
-```bash
-python scripts/08_refine_associations.py
-```
-*   **Output**: Updates `data/brain.pkl` with refined associations.
-
-## Troubleshooting
-
-*   **Git Error**: If you see an error about `git`, ensure Git is installed and added to your system PATH. Alternatively, verify you can run `git --version` in your terminal.
-*   **Download Error**: If datasets fail to download, manually delete the `data` folder and try again, or verify your internet connection.
-*   **Memory Issues**: If you run out of RAM during Step 2 or 3, try reducing `BATCH_SIZE` in `src/config.py`.

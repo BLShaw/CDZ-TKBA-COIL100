@@ -4,9 +4,10 @@ from src.core.database import db
 from src.config import Config
 
 class Node:
-    def __init__(self, cortex, initial_position, name=None):
+    def __init__(self, cortex, manager, initial_position, vigilance=0.85, name=None):
         self.name = name_generator(cortex, name)
         self.cortex = cortex
+        self.manager = manager
         self.created_at = self.cortex.timestep
 
         self.position = initial_position
@@ -14,6 +15,9 @@ class Node:
         self.qty_feedback_packets = 0
         self.last_utilized = None
         self.last_encoding = None
+        self.parent_node = None
+        
+        self.vigilance = vigilance
 
     @property
     def age(self):
