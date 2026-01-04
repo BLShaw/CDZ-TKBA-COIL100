@@ -87,6 +87,7 @@ class OneToManyTable:
 
         if entry['position'][idx] is not None and position is not None:
             old_pos = entry['position'][idx]
+            # Simple moving average approximation
             new_pos = old_pos + (position - old_pos) / entry['count'][idx]
             entry['position'][idx] = new_pos
         elif entry['position'][idx] is None:
@@ -98,6 +99,7 @@ class OneToManyTable:
         entry = self.data[item.name]
         total = sum(entry['strengths'])
         if total <= 0.0:
+            # Avoid division by zero
             return
         entry['strengths'] = [s / total for s in entry['strengths']]
 
@@ -114,6 +116,7 @@ class Database:
         self.node_manager_to_nodes = OneToManyTable('node_manager_to_nodes')
 
     def add_node(self, node, cluster, initial=False):
+        # print(f">> adding node: {node.name} {'(initial)' if initial else ''}")
         self.nodes.add(node)
         self.clusters.add(cluster)
         
@@ -122,8 +125,10 @@ class Database:
         self.node_manager_to_nodes.add_related_item(node.manager, node)
 
     def delete_node(self, node):
+        # print(f">> removing node: {node.name}")
         self.nodes.remove(node)
         
+        # Remove relationships
         clusters = self.get_nodes_clusters(node)
         for cluster in clusters:
             self.clusters_to_nodes.remove_related_item(cluster, node)
@@ -132,6 +137,7 @@ class Database:
         self.node_manager_to_nodes.remove_related_item(node.manager, node)
 
     def _delete_cluster(self, cluster, force=False):
+        # print(f">> removing cluster: {cluster.name}")
         if force:
             nodes = self.get_clusters_nodes(cluster)
             for node in nodes[:]:
@@ -144,6 +150,7 @@ class Database:
         self.clusters.remove(cluster)
         self.clusters_to_nodes.remove(cluster)
         
+        # Remove from CDZ
         cluster.cdz.remove_cluster(cluster)
 
     def get_clusters_nodes(self, cluster, include_strengths=False):
@@ -188,4 +195,5 @@ class Database:
         for cluster in clusters_to_delete:
             self._delete_cluster(cluster, force=True)
 
+# Global DB instance
 db = Database()

@@ -7,26 +7,27 @@ class VisualAutoencoder(nn.Module):
     def __init__(self):
         super(VisualAutoencoder, self).__init__()
         
+        # Input: (B, 3, 128, 128)
         self.encoder = nn.Sequential(
-            nn.Conv2d(3, 32, kernel_size=3, stride=1, padding=1), 
+            nn.Conv2d(3, 32, kernel_size=3, stride=1, padding=1), # 128
             nn.BatchNorm2d(32),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2), 
+            nn.MaxPool2d(2, 2), # 64
             
             nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(64),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2), 
+            nn.MaxPool2d(2, 2), # 32
             
             nn.Conv2d(64, 128, kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(128),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2), 
+            nn.MaxPool2d(2, 2), # 16
             
             nn.Conv2d(128, 256, kernel_size=3, stride=1, padding=1),
             nn.BatchNorm2d(256),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2)  
+            nn.MaxPool2d(2, 2)  # 8
         )
         
         self.flatten_dim = 256 * 8 * 8
@@ -35,16 +36,16 @@ class VisualAutoencoder(nn.Module):
         self.fc_dec = nn.Linear(Config.VISUAL_LATENT_DIM, self.flatten_dim)
         
         self.decoder = nn.Sequential(
-            nn.ConvTranspose2d(256, 128, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(256, 128, kernel_size=2, stride=2), # 16
             nn.ReLU(),
             
-            nn.ConvTranspose2d(128, 64, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(128, 64, kernel_size=2, stride=2), # 32
             nn.ReLU(),
             
-            nn.ConvTranspose2d(64, 32, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(64, 32, kernel_size=2, stride=2), # 64
             nn.ReLU(),
             
-            nn.ConvTranspose2d(32, 3, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(32, 3, kernel_size=2, stride=2), # 128
             nn.Sigmoid() 
         )
 
@@ -83,21 +84,22 @@ class AudioAutoencoder(nn.Module):
     def __init__(self):
         super(AudioAutoencoder, self).__init__()
         
+        # Input: (B, 1, 64, 64)
         self.encoder = nn.Sequential(
             nn.Conv2d(1, 32, kernel_size=3, padding=1),
             nn.BatchNorm2d(32),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2), 
+            nn.MaxPool2d(2, 2), # 32
             
             nn.Conv2d(32, 64, kernel_size=3, padding=1),
             nn.BatchNorm2d(64),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2), 
+            nn.MaxPool2d(2, 2), # 16
             
             nn.Conv2d(64, 128, kernel_size=3, padding=1),
             nn.BatchNorm2d(128),
             nn.ReLU(),
-            nn.MaxPool2d(2, 2)  
+            nn.MaxPool2d(2, 2)  # 8
         )
         
         self.flatten_dim = 128 * 8 * 8
@@ -106,13 +108,13 @@ class AudioAutoencoder(nn.Module):
         self.fc_dec = nn.Linear(Config.AUDIO_LATENT_DIM, self.flatten_dim)
         
         self.decoder = nn.Sequential(
-            nn.ConvTranspose2d(128, 64, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(128, 64, kernel_size=2, stride=2), # 16
             nn.ReLU(),
             
-            nn.ConvTranspose2d(64, 32, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(64, 32, kernel_size=2, stride=2), # 32
             nn.ReLU(),
             
-            nn.ConvTranspose2d(32, 1, kernel_size=2, stride=2), 
+            nn.ConvTranspose2d(32, 1, kernel_size=2, stride=2), # 64
             nn.Sigmoid()
         )
 
@@ -121,6 +123,7 @@ class AudioAutoencoder(nn.Module):
         x = x.reshape(-1, self.flatten_dim)
         encoded = self.fc_enc(x)
         
+        # Normalize latent vector before decoding
         encoded_norm = F.normalize(encoded, dim=1)
         
         x = self.fc_dec(encoded_norm)

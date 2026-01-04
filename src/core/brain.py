@@ -39,12 +39,19 @@ class Brain:
             print("====== End cleanup ======")
 
     def consolidate_memory(self):
+        """
+        Triggers memory consolidation (merging similar nodes) in all cortices.
+        """
         print(">> Consolidating Memory...")
         for cortex in self.cortices.values():
             cortex.consolidate()
-        db.cleanup()
+        db.cleanup() # Cleanup any empty clusters resulting from merges
 
     def dream_cycle(self, num_dreams=5):
+        """
+        Triggers generative replay in all cortices.
+        """
+        # Only dream occasionally or if requested
         for cortex in self.cortices.values():
             cortex.dream(num_dreams=num_dreams)
 

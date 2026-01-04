@@ -16,9 +16,11 @@ import edge_tts
 from tqdm import tqdm
 import matplotlib.pyplot as plt
 
+# Add project root to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.config import Config
 
+# --- Constants ---
 DATA_DIR = 'data'
 RAW_DIR = os.path.join(DATA_DIR, 'raw')
 PROCESSED_DIR = os.path.join(DATA_DIR, 'processed')
@@ -74,6 +76,7 @@ def unzip_file(zip_path, extract_to):
 def process_images():
     print("=== Processing Images ===")
     
+    # Find all pngs
     image_files = []
     for root, dirs, files in os.walk(EXTRACT_DIR):
         for file in files:
@@ -88,13 +91,15 @@ def process_images():
 
     data = []
     labels = []
-    label_map = {} 
+    label_map = {} # Name -> Int
     
     for img_path in tqdm(image_files, desc="Processing Images"):
         filename = os.path.basename(img_path)
         
+        # Check if files are in subfolders
         parent_dir = os.path.basename(os.path.dirname(img_path))
         if parent_dir == 'coil-100-extracted': 
+            # Flat structure. 
             name_no_ext = os.path.splitext(filename)[0]
             if '__' in name_no_ext:
                 class_name = name_no_ext.split('__')[0]
@@ -112,6 +117,7 @@ def process_images():
             
         label_idx = label_map[class_name]
         
+        # Load and Resize
         try:
             img = cv2.imread(img_path)
             if img is None:
@@ -120,8 +126,9 @@ def process_images():
             img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
             img = cv2.resize(img, (Config.IMG_SIZE, Config.IMG_SIZE))
             
+            # Normalize to 0-1 and CHW
             img = img.astype(np.float32) / 255.0
-            img = np.transpose(img, (2, 0, 1)) 
+            img = np.transpose(img, (2, 0, 1)) # HWC -> CHW
             
             data.append(img)
             labels.append(label_idx)
@@ -157,6 +164,7 @@ async def process_audio(label_map):
     generated_files = []
     tasks = []
     
+    # Limit concurrency to avoid rate limits
     semaphore = asyncio.Semaphore(20) 
     
     for class_name, class_idx in label_map.items():
@@ -167,6 +175,7 @@ async def process_audio(label_map):
                 fname = f"{class_idx}_{v_idx}_{r_idx}.mp3"
                 fpath = os.path.join(AUDIO_RAW_DIR, fname)
                 
+                # Check if file exists AND has valid size
                 if not os.path.exists(fpath) or os.path.getsize(fpath) < 100:
                     tasks.append(generate_audio_for_label(spoken_text, fpath, voice, rate, semaphore))
                 
@@ -179,10 +188,12 @@ async def process_audio(label_map):
     else:
         print("All audio files already exist.")
         
+    # Process into Spectrograms
     print("=== Processing Audio to Spectrograms ===")
     audio_data = []
     audio_labels = []
     
+    # Suppress librosa warnings about PySoundFile/audioread
     import warnings
     warnings.filterwarnings("ignore", category=UserWarning)
     warnings.filterwarnings("ignore", category=FutureWarning)
@@ -192,6 +203,7 @@ async def process_audio(label_map):
              continue
             
         try:
+            # Use a try-except block specifically for loading
             try:
                 y, sr = librosa.load(fpath, sr=None)
             except Exception:
@@ -234,6 +246,7 @@ async def process_audio(label_map):
 def main():
     ensure_dirs()
     
+    # 1. Visual Data
     download_file(COIL_URL, COIL_ZIP_PATH)
     unzip_file(COIL_ZIP_PATH, EXTRACT_DIR)
     
@@ -242,8 +255,10 @@ def main():
     if len(X_vis) > 0:
         np.save(os.path.join(PROCESSED_DIR, 'visual_data.npy'), X_vis)
         np.save(os.path.join(PROCESSED_DIR, 'visual_labels.npy'), y_vis)
+        # Save label map
         np.save(os.path.join(PROCESSED_DIR, 'label_map.npy'), label_map)
         
+    # 2. Audio Data
     if label_map:
         asyncio.run(process_audio(label_map))
 

@@ -1,5 +1,6 @@
 torch
 torchvision
+torchaudio
 numpy
 scipy
 matplotlib
@@ -8,3 +9,5 @@ edge-tts
 opencv-python
 Pillow
 tqdm
+streamlit
+soundfile

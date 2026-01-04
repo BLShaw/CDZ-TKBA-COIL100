@@ -56,3 +56,24 @@ class Cluster:
         if not nodes:
             return None
         return nodes[np.argmax(strengths)]
+
+    def get_centroid(self):
+        """
+        Calculates the centroid (weighted average) of the cluster's nodes.
+        Used for 'Dreaming' / Generative Replay.
+        """
+        nodes, strengths = db.get_clusters_nodes(self, include_strengths=True)
+        if not nodes:
+            return None
+        
+        weighted_sum = np.zeros_like(nodes[0].position)
+        total_weight = 0.0
+        
+        for node, strength in zip(nodes, strengths):
+            weighted_sum += node.position * strength
+            total_weight += strength
+            
+        if total_weight == 0:
+             return nodes[0].position
+             
+        return weighted_sum / total_weight

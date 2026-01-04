@@ -22,7 +22,7 @@ def plot_confusion_matrix(y_true, y_pred, title, filename):
     plt.close()
 
 def evaluate():
-    print("=== Step 4: Evaluation ===")
+    print("=== Step 4: Enhanced Evaluation ===")
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     
@@ -30,6 +30,7 @@ def evaluate():
     plots_dir = 'data/plots'
     os.makedirs(plots_dir, exist_ok=True)
     
+    # Load Data
     X_v_train = np.load(os.path.join(enc_dir, 'visual_train_encodings.npy'))
     y_v_train = np.load(os.path.join(enc_dir, 'visual_train_labels.npy'))
     X_v_test = np.load(os.path.join(enc_dir, 'visual_test_encodings.npy'))
@@ -42,6 +43,7 @@ def evaluate():
         X_a_test = np.load(os.path.join(enc_dir, 'audio_test_encodings.npy'))
         y_a_test = np.load(os.path.join(enc_dir, 'audio_test_labels.npy'))
 
+    # 1. Supervised Baseline
     print("\n--- Supervised Baseline (Linear Probe) ---")
     clf = LogisticRegression(max_iter=1000, n_jobs=-1)
     clf.fit(X_v_train, y_v_train)
@@ -54,6 +56,7 @@ def evaluate():
         preds_a = clf_a.predict(X_a_test)
         print(f"Audio Supervised Accuracy:  {accuracy_score(y_a_test, preds_a):.4f}")
 
+    # 2. Unsupervised Evaluation
     print("\n--- Unsupervised Evaluation (Brain Clusters) ---")
     if not os.path.exists('data/brain.pkl'):
         print("Brain state not found. Skipping.")
@@ -79,20 +82,24 @@ def evaluate():
             print(f"  No nodes found.")
             return
 
+        # 1. Assign each sample to a cluster
         sample_cluster_ids = []
-        cluster_labels_map = {} 
+        cluster_labels_map = {} # cluster_id -> list of true labels
         
+        # We need integer IDs for metrics
         cluster_name_to_id = {}
         next_id = 0
         
         unassigned_count = 0
         
         print(f"  Manager: {cortex.node_manager.name}")
+        # Check vigilance of a few nodes if available
         if cortex.node_manager.nodes:
              vigs = [n.vigilance for n in cortex.node_manager.nodes[:5]]
              print(f"  Sample Vigilances: {vigs}")
 
         for i in range(len(encodings)):
+            # receive_encoding with learn=False just finds the winner
             cluster = cortex.receive_sensory_input(encodings[i], learn=False)
             
             if cluster:
@@ -108,11 +115,12 @@ def evaluate():
                     cluster_labels_map[c_id] = []
                 cluster_labels_map[c_id].append(labels[i])
             else:
-                sample_cluster_ids.append(-1) 
+                sample_cluster_ids.append(-1) # Outlier/No match
                 unassigned_count += 1
         
         print(f"  Unassigned Samples: {unassigned_count} ({unassigned_count/len(encodings)*100:.1f}%)")
 
+        # 2. Map Clusters to Labels (Majority Voting)
         y_pred = []
         mapped_cluster_to_label = {}
         
@@ -125,10 +133,11 @@ def evaluate():
             if c_id != -1 and c_id in mapped_cluster_to_label:
                 y_pred.append(mapped_cluster_to_label[c_id])
             else:
-                y_pred.append(-1) 
+                y_pred.append(-1) # Wrong prediction for unmatched
                 
         y_pred = np.array(y_pred)
         
+        # 3. Metrics
         acc = accuracy_score(labels, y_pred)
         ari = adjusted_rand_score(labels, sample_cluster_ids)
         nmi = normalized_mutual_info_score(labels, sample_cluster_ids)
@@ -142,14 +151,17 @@ def evaluate():
         print(f"  Completeness:           {compl:.4f} (Are classes put in one cluster?)")
         print(f"  Active Clusters:        {len(cluster_name_to_id)}")
         
+        # 4. Cluster Size Stats
         sizes = [len(lbls) for lbls in cluster_labels_map.values()]
         if sizes:
             print(f"  Cluster Sizes: Min={min(sizes)}, Max={max(sizes)}, Avg={np.mean(sizes):.1f}")
+            # Check for super-clusters
             total_samples = len(encodings)
             super_clusters = [s for s in sizes if s > total_samples * 0.1]
             if super_clusters:
                 print(f"  WARNING: {len(super_clusters)} Super-Clusters found (>10% of data). Dominant!")
 
+        # 5. Confusion Matrix
         top_classes = [x[0] for x in Counter(labels).most_common(20)]
         mask = np.isin(labels, top_classes)
         
@@ -157,9 +169,11 @@ def evaluate():
             plot_confusion_matrix(labels[mask], y_pred[mask], f'{name} Cortex Confusion Matrix (Top 20)', os.path.join(plots_dir, f'{name}_confusion.png'))
             print(f"  Saved confusion matrix to {plots_dir}/{name}_confusion.png")
 
+    # Evaluate Visual
     v_cortex = brain.get_cortex('visual')
     analyze_cortex(v_cortex, X_v_test, y_v_test, 'visual')
 
+    # Evaluate Audio
     if has_audio:
         a_cortex = brain.get_cortex('audio')
         analyze_cortex(a_cortex, X_a_test, y_a_test, 'audio')

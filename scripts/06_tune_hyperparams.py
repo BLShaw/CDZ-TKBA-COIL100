@@ -7,6 +7,7 @@ import torch
 import pickle
 from collections import Counter
 
+# Add project root to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.core.brain import Brain
@@ -17,6 +18,7 @@ param_grid = {
     'TKBA_VISUAL_SIGMA': [1.0, 1.2],
     'TKBA_VISUAL_VIGILANCE': [0.10, 0.12, 0.14],
     
+    # Audio Params
     'TKBA_AUDIO_SIGMA': [1.5, 2.0],   
     'TKBA_AUDIO_VIGILANCE': [0.18, 0.22]
 }
@@ -26,15 +28,18 @@ TUNING_STEPS = 10000
 def run_tuning_session(params):
     print(f"\n--- Testing Params: {params} ---")
     
+    # A. Apply Params to Config (Runtime Patching)
     for k, v in params.items():
         setattr(Config, k, v)
         
+    # B. Reset Database (Critical!)
     db.nodes.data.clear()
     db.clusters.data.clear()
     db.nodes_to_clusters.data.clear()
     db.clusters_to_nodes.data.clear()
     db.node_manager_to_nodes.data.clear()
     
+    # C. Load Encodings
     enc_dir = 'data/encodings'
     if not os.path.exists(os.path.join(enc_dir, 'visual_train_encodings.npy')):
         print("Encodings not found. Please run scripts/2_generate_encodings.py first.")
@@ -54,13 +59,16 @@ def run_tuning_session(params):
         a_enc = a_enc[:SUBSET]
         a_labels = a_labels[:SUBSET]
         
+    # D. Initialize Brain
     brain = Brain()
     v_cortex = brain.add_cortex('visual', None)
     a_cortex = brain.add_cortex('audio', None)
     
+    # E. Run Short Simulation
     for t in range(TUNING_STEPS):
         brain.increment_timestep()
         
+        # Random Data
         idx_v = np.random.randint(0, len(v_enc))
         vis_input = v_enc[idx_v]
         label = v_labels[idx_v]
@@ -82,6 +90,7 @@ def run_tuning_session(params):
         brain.cleanup()
         brain.create_new_nodes()
         
+    # F. Evaluate (Internal Logic)
     def get_score(cortex, data, labels):
         if not cortex.node_manager.nodes: return 0.0
         
@@ -106,6 +115,7 @@ def run_tuning_session(params):
             total += 1
         return correct / total if total > 0 else 0
 
+    # Evaluate on a validation subset
     v_score = get_score(v_cortex, v_enc[-1000:], v_labels[-1000:])
     a_score = 0
     if has_audio:
@@ -141,6 +151,7 @@ def main():
     print(f"Best Score: {best_score}")
     print(f"Best Params: {best_params}")
     
+    # Write best_config_found.py
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     config_path = os.path.join(root_dir, 'src', 'best_config_found.py')
     
@@ -209,8 +220,7 @@ class Config:
     AE_EPOCHS_VISUAL = 100
     AE_EPOCHS_AUDIO = 120
     AE_SIMCLR_EPOCHS = 50
-"""
-    )
+""")
     print("Saved best configuration to src/best_config_found.py")
 
 if __name__ == "__main__":

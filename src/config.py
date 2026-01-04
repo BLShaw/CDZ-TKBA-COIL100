@@ -1,22 +1,31 @@
+import torch
+
 class Config:
-    DEVICE = 'cuda'
+    # General
+    DEVICE = 'cuda' if torch.cuda.is_available() else 'cpu'
+    USE_RESNET = True
     EPOCHS = 20
     TRAINING_SET_SIZE = 7200 
     N_CLASSES = 100
 
+    # Data Dimensions
     IMG_SIZE = 128
     IMG_CHANNELS = 3
-    AUDIO_SPEC_SIZE = 64 
+    AUDIO_SPEC_SIZE = 64
     
+    # Latent Space Dimensions (for CNN Autoencoders)
     VISUAL_LATENT_DIM = 128
     AUDIO_LATENT_DIM = 128
 
+    # Brain Frequency
     BRN_CLEANUP_FREQUENCY = int(TRAINING_SET_SIZE * .25)
     BRN_NEURAL_GROWTH_FREQUENCY = int(TRAINING_SET_SIZE * .3)
 
-    CLUSTER_REQUIRED_UTILIZATION = int(TRAINING_SET_SIZE * .1) 
+    # Cluster
+    CLUSTER_REQUIRED_UTILIZATION = int(TRAINING_SET_SIZE * .1)
     CLUSTER_NODE_LEARNING_RATE = 0.02
 
+    # Node
     NODE_REQUIRED_UTILIZATION = int(TRAINING_SET_SIZE * .05)
     NODE_POSITION_LEARNING_RATE = 0.02
     NODE_POSITION_MOMENTUM_DECAY = 0.5
@@ -25,6 +34,7 @@ class Config:
     NODE_IS_NEW = 25
     NODE_CERTAINTY_AGE_FACTOR = NODE_IS_NEW
 
+    # Node Manager
     NRND_OPTIMIZER_ENABLED = True
     NRND_BUILD_FREQUENCY = int(TRAINING_SET_SIZE / 10)
     NRND_N_TREES = 50
@@ -36,6 +46,7 @@ class Config:
     NODE_SPLIT_MAX_CORRELATION_VARIANCE = 5e-3
     NODE_SPLIT_MAX_QTY = 5
 
+    # TKBA Settings
     TKBA_VISUAL_SIGMA = 1.0
     TKBA_VISUAL_VIGILANCE = 0.12
     TKBA_VISUAL_VIGILANCE_L2 = 0.35
@@ -46,16 +57,19 @@ class Config:
     
     TKBA_KBR_SIGMA = 0.5
     
+    # Merging
     MERGE_THRESHOLD = 0.15
 
+    # CDZ
     CE_LEARNING_RATE = 0.02
     CE_IGNORE_GAUSSIAN = True
     CE_CORRELATION_WINDOW_STD = 0.65
     CE_CORRELATION_WINDOW_MAX = 10
     CE_CERTAINTY_AGE_FACTOR = NODE_CERTAINTY_AGE_FACTOR
 
+    # Autoencoder Training
     AE_LEARNING_RATE = 1e-3
-    AE_BATCH_SIZE = 128 
+    AE_BATCH_SIZE = 128
     AE_EPOCHS_VISUAL = 100 
-    AE_EPOCHS_AUDIO = 120   
+    AE_EPOCHS_AUDIO = 120
     AE_SIMCLR_EPOCHS = 50

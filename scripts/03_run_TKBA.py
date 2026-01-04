@@ -14,6 +14,7 @@ def run_hebbian():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
     
+    # Load Encodings
     enc_dir = 'data/encodings'
     v_enc = np.load(os.path.join(enc_dir, 'visual_train_encodings.npy'))
     v_labels = np.load(os.path.join(enc_dir, 'visual_train_labels.npy'))
@@ -23,8 +24,10 @@ def run_hebbian():
         a_enc = np.load(os.path.join(enc_dir, 'audio_train_encodings.npy'))
         a_labels = np.load(os.path.join(enc_dir, 'audio_train_labels.npy'))
     
+    # Initialize Brain
     brain = Brain()
 
+    # Load Autoencoders for Dreaming
     print("Loading Autoencoders for Dreaming...")
     vis_ae = VisualAutoencoder().to(device)
     if os.path.exists('data/visual_ae.pth'):
@@ -51,12 +54,16 @@ def run_hebbian():
     for t in range(SIM_STEPS):
         brain.increment_timestep()
         
+        # Get Random Pair
+        # Visual
         idx_v = np.random.randint(0, len(v_enc))
         vis_input = v_enc[idx_v]
         label = v_labels[idx_v]
         
+        # Audio (Grounded)
         aud_input = None
         if has_audio:
+            # Find matching label
             matching = np.where(a_labels == label)[0]
             if len(matching) > 0:
                 idx_a = np.random.choice(matching)
@@ -65,6 +72,8 @@ def run_hebbian():
                 idx_a = np.random.randint(0, len(a_enc))
                 aud_input = a_enc[idx_a]
         
+        # Feed Brain
+        # Debug pairing for first few steps
         if t < 10:
             print(f"Debug Step {t}: Visual Label {label} <-> Audio Label {a_labels[idx_a] if aud_input is not None else 'None'}")
 
@@ -78,18 +87,24 @@ def run_hebbian():
         if t % 500 == 0:
             print(f"Step {t}: V-Nodes={len(v_cortex.node_manager.nodes)}, A-Nodes={len(a_cortex.node_manager.nodes)}")
 
+        # Memory Consolidation
         if t % 5000 == 0 and t > 0:
             brain.consolidate_memory()
             
+        # Dreaming (Generative Replay)
+        # We dream when the brain is 'sleeping' or periodically
         if t % 2000 == 0 and t > 0:
             print(f"Step {t}: Dreaming...")
             brain.dream_cycle(num_dreams=10)
 
+    # Final cleanup
     brain.cleanup(force=True)
     
+    # Save Brain AND Database
     print("Saving Brain state...")
     from src.core.database import db
     
+    # We need to save the internal data of the DB tables
     db_state = {
         'nodes': db.nodes.data,
         'clusters': db.clusters.data,

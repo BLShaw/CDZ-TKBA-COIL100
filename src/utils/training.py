@@ -7,6 +7,9 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
 class NTXentLoss(nn.Module):
+    """
+    Normalized Temperature-scaled Cross Entropy Loss (SimCLR).
+    """
     def __init__(self, batch_size, temperature=0.5, device='cpu'):
         super(NTXentLoss, self).__init__()
         self.batch_size = batch_size
@@ -26,12 +29,15 @@ class NTXentLoss(nn.Module):
         return mask
 
     def forward(self, z_i, z_j):
+        """
+        z_i, z_j: (B, D) latent vectors from two augmented views.
+        """
         batch_size = z_i.shape[0]
         N = 2 * batch_size
         
-        z = torch.cat((z_i, z_j), dim=0)
+        z = torch.cat((z_i, z_j), dim=0) # (2B, D)
         
-        sim = self.similarity_f(z.unsqueeze(1), z.unsqueeze(0)) / self.temperature
+        sim = self.similarity_f(z.unsqueeze(1), z.unsqueeze(0)) / self.temperature # (2B, 2B)
         
         sim_i_j = torch.diag(sim, batch_size)
         sim_j_i = torch.diag(sim, -batch_size)
@@ -55,6 +61,7 @@ class NTXentLoss(nn.Module):
 
 class ContrastiveDataset(Dataset):
     def __init__(self, data, modality='visual'):
+        # data: numpy array
         self.data = torch.from_numpy(data).float()
         self.modality = modality
 
@@ -93,14 +100,12 @@ def train_autoencoder(model, data, epochs, batch_size, device='cpu', modality='v
                 transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)
             ).to(device)
         except TypeError:
-             augmenter = nn.Sequential(
+            augmenter = nn.Sequential(
                 transforms.RandomResizedCrop(128, scale=(0.8, 1.0)),
                 transforms.RandomHorizontalFlip(),
                 transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)
             ).to(device)
-    
     ntxent_criterion = NTXentLoss(batch_size, temperature=0.5, device=device)
-    
     lambda_mse = 1.0
     lambda_contrastive = 0.1 
     
@@ -119,6 +124,7 @@ def train_autoencoder(model, data, epochs, batch_size, device='cpu', modality='v
             optimizer.zero_grad()
             
             if is_simclr_phase:
+                # --- SimCLR Phase (Augmentation + Contrastive) ---
                 if modality == 'visual':
                     x_i = augmenter(x_orig)
                     x_j = augmenter(x_orig)
@@ -126,22 +132,32 @@ def train_autoencoder(model, data, epochs, batch_size, device='cpu', modality='v
                     x_i = augment_audio_batch(x_orig)
                     x_j = augment_audio_batch(x_orig)
                 
+                # Forward pass for both views
                 z_i, dec_i = model(x_i)
                 z_j, dec_j = model(x_j)
                 
-                mse_loss = mse_criterion(dec_i, x_orig) + mse_criterion(dec_j, x_orig)
-                
+                # Contrastive Loss
                 cont_loss = ntxent_criterion(z_i, z_j)
                 
-                loss = (lambda_mse * mse_loss) + (lambda_contrastive * cont_loss)
-                
-                mse_accum += mse_loss.item()
+                if dec_i is not None:
+                    mse_loss = mse_criterion(dec_i, x_orig) + mse_criterion(dec_j, x_orig)
+                    loss = (lambda_mse * mse_loss) + (lambda_contrastive * cont_loss)
+                    mse_accum += mse_loss.item()
+                else:
+                    loss = cont_loss
+                    mse_accum += 0.0
+
                 cont_accum += cont_loss.item()
             else:
+                # --- Pure MSE Phase (No Augmentation) ---
                 z, dec = model(x_orig)
-                mse_loss = mse_criterion(dec, x_orig)
-                loss = mse_loss
-                mse_accum += mse_loss.item()
+                
+                if dec is not None:
+                    mse_loss = mse_criterion(dec, x_orig)
+                    loss = mse_loss
+                    mse_accum += mse_loss.item()
+                else:
+                    loss = torch.tensor(0.0, requires_grad=True).to(device)
             
             loss.backward()
             optimizer.step()
