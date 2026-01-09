@@ -37,7 +37,7 @@ def load_system():
     # 1. Load Brain
     if not os.path.exists(BRAIN_PATH):
         st.error(f"Brain file not found at {BRAIN_PATH}")
-        return None, None, None
+        return None, None, None, None
 
     # Custom Unpickler to force CPU loading
     class CpuUnpickler(pickle.Unpickler):
@@ -136,14 +136,14 @@ def process_image(uploaded_file, visual_ae):
     else:
         img = Image.open(uploaded_file).convert('RGB')
         
-    # Resize to COIL standard (128x128)
+    # Resize
     img = img.resize((Config.IMG_SIZE, Config.IMG_SIZE)) # 128x128
     
     # Normalize (0-1) -> CHW
     img_arr = np.array(img).transpose(2, 0, 1) / 255.0
     
-    # Tensor
-    img_t = torch.tensor(img_arr).float().unsqueeze(0).to(DEVICE)
+    # Tensor - use from_numpy for zero-copy (more efficient)
+    img_t = torch.from_numpy(img_arr.astype(np.float32)).unsqueeze(0).to(DEVICE)
     
     with torch.no_grad():
         z = visual_ae.get_encoding(img_t).cpu().numpy()[0]
@@ -186,7 +186,10 @@ def dream_audio(latent_vector, audio_ae):
     Input: Latent Vector
     Output: Audio Waveform (numpy), Sample Rate
     """
-    z_t = torch.tensor(latent_vector).float().unsqueeze(0).to(DEVICE)
+    if latent_vector is None:
+        return np.zeros(22050), 22050  # Return silence if no latent
+    
+    z_t = torch.from_numpy(np.array(latent_vector).astype(np.float32)).unsqueeze(0).to(DEVICE)
     
     with torch.no_grad():
         rec_spec = audio_ae.decode(z_t).cpu().numpy()[0, 0] # 64x64
@@ -204,6 +207,10 @@ def dream_audio(latent_vector, audio_ae):
         print(f"Time stretch failed: {e}")
 
     y_inv = librosa.util.normalize(y_inv)
+    
+    # Clear CUDA cache to prevent memory buildup
+    if DEVICE.type == 'cuda':
+        torch.cuda.empty_cache()
     
     return y_inv, 22050
 
@@ -226,7 +233,10 @@ def dream_visual(latent_vector, visual_ae, memory_bank=None):
         return Image.fromarray(rec_img)
 
     # 2. Generative Mode (Autoencoder)
-    z_t = torch.tensor(latent_vector).float().unsqueeze(0).to(DEVICE)
+    if latent_vector is None:
+        return Image.new('RGB', (128, 128), (26, 26, 26))  # Return dark placeholder
+    
+    z_t = torch.from_numpy(np.array(latent_vector).astype(np.float32)).unsqueeze(0).to(DEVICE)
     
     with torch.no_grad():
         rec_img = visual_ae.decode(z_t).cpu().numpy()[0] # 3, 128, 128

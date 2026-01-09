@@ -27,7 +27,7 @@ if os.path.exists(css_path):
     local_css(css_path)
 
 # --- 3. Sidebar & System Load ---
-st.sidebar.title("🧬 CDZ-TKBA")
+st.sidebar.title("CDZ-TKBA Simulator")
 st.sidebar.markdown("---")
 
 # Load Brain (Cached)
@@ -69,7 +69,7 @@ with tab1:
     
     with col1:
         st.subheader("Sensory Input")
-        uploaded_img = st.file_uploader("Terminate visual stream", type=['png', 'jpg', 'jpeg'], label_visibility="collapsed")
+        uploaded_img = st.file_uploader("Upload an image (PNG, JPG)", type=['png', 'jpg', 'jpeg'], label_visibility="collapsed")
         
         if uploaded_img:
             st.image(uploaded_img, caption="Raw Input Signal", width="stretch")
@@ -86,8 +86,24 @@ with tab1:
                 with st.status("Propagating signals...", expanded=True) as status:
                     st.write("Encoding sensory data...")
                     
-                    # Hack: Apply enhancements if requested
+                    # Load and resize for faster processing
                     pil_img = Image.open(uploaded_img)
+                    
+                    # Resize large images to max 500px for faster GrabCut processing
+                    MAX_DIM = 500
+                    orig_w, orig_h = pil_img.size
+                    if orig_w > MAX_DIM or orig_h > MAX_DIM:
+                        if orig_w > orig_h:
+                            # Landscape
+                            new_w = MAX_DIM
+                            new_h = int(orig_h * (MAX_DIM / orig_w))
+                        else:
+                            # Portrait or square
+                            new_h = MAX_DIM
+                            new_w = int(orig_w * (MAX_DIM / orig_h))
+                        pil_img = pil_img.resize((new_w, new_h), Image.LANCZOS)
+                        status.write(f"Resized: {orig_w}x{orig_h} → {new_w}x{new_h}")
+                    
                     img_to_process = pil_img
                     
                     if enhance:
@@ -107,21 +123,47 @@ with tab1:
                             # Convert RGB to OpenCV BGR
                             open_cv_image = rgb[:, :, ::-1].copy() 
                         else:
-                            # 2. Heuristic Masking (Otsu)
+                            # 2. GrabCut-based Segmentation (more robust than Otsu)
                             open_cv_image = np.array(pil_img.convert('RGB'))[:, :, ::-1].copy()
-                            gray = cv2.cvtColor(open_cv_image, cv2.COLOR_BGR2GRAY)
-                            blur = cv2.GaussianBlur(gray, (5,5), 0)
-                            _, mask = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+                            h, w = open_cv_image.shape[:2]
                             
-                            # Smart Inversion: Check corners
-                            h, w = mask.shape
-                            corners = [mask[0,0], mask[0,w-1], mask[h-1,0], mask[h-1,w-1]]
-                            if sum(corners) > 255 * 2:
-                                mask = cv2.bitwise_not(mask)
+                            # Initialize mask for GrabCut
+                            gc_mask = np.zeros((h, w), np.uint8)
+                            
+                            # Define rectangle covering center 80% of image (assume object is centered)
+                            margin_x = int(w * 0.05)
+                            margin_y = int(h * 0.05)
+                            rect = (margin_x, margin_y, w - 2*margin_x, h - 2*margin_y)
+                            
+                            # GrabCut models
+                            bgd_model = np.zeros((1, 65), np.float64)
+                            fgd_model = np.zeros((1, 65), np.float64)
+                            
+                            try:
+                                # Run GrabCut (5 iterations is usually enough)
+                                cv2.grabCut(open_cv_image, gc_mask, rect, bgd_model, fgd_model, 5, cv2.GC_INIT_WITH_RECT)
                                 
-                            # Close gaps
-                            kernel = np.ones((5,5), np.uint8)
+                                # Convert GrabCut mask to binary (0,2 = background, 1,3 = foreground)
+                                mask = np.where((gc_mask == 2) | (gc_mask == 0), 0, 255).astype('uint8')
+                            except Exception:
+                                # Fallback to simple color-based detection if GrabCut fails
+                                # Detect near-white pixels as background
+                                hsv = cv2.cvtColor(open_cv_image, cv2.COLOR_BGR2HSV)
+                                # White/light gray: low saturation, high value
+                                lower_bg = np.array([0, 0, 200])
+                                upper_bg = np.array([180, 30, 255])
+                                bg_mask = cv2.inRange(hsv, lower_bg, upper_bg)
+                                mask = cv2.bitwise_not(bg_mask)
+                            
+                            # Clean up mask with morphological operations
+                            kernel = np.ones((5, 5), np.uint8)
                             mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+                            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
+                            
+                            # Fill holes - find contours and fill
+                            contours_fill, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                            if contours_fill:
+                                cv2.drawContours(mask, contours_fill, -1, 255, cv2.FILLED)
 
                         # 3. Background Replacement
                         bg_color = (26, 26, 26)
@@ -166,7 +208,10 @@ with tab1:
                 with r2:
                     st.markdown("**Classification Result**")
                     if visual_cluster:
-                        st.metric("Identified Concept", visual_cluster.name)
+                        # Extract friendly cluster ID from internal name
+                        cluster_id = visual_cluster.name.split('_')[-1]
+                        st.metric("Cluster ID", f"#{cluster_id}")
+                        st.caption(f"Full: {visual_cluster.name}")
                     else:
                         st.warning("Unrecognized Pattern")
                 
@@ -181,7 +226,8 @@ with tab1:
                             
                             # Dreaming
                             z_audio_dream = best_audio_cluster.get_centroid()
-                            waveform, sr = dream_audio(z_audio_dream, audio_ae)
+                            with st.spinner("Generating audio hallucination..."):
+                                waveform, sr = dream_audio(z_audio_dream, audio_ae)
                             st.audio(waveform, sample_rate=sr)
                         else:
                             st.caption("No strong multimodal links")
@@ -192,7 +238,7 @@ with tab2:
     
     with col_a:
         st.subheader("Auditory Input")
-        uploaded_audio = st.file_uploader("Terminate audio stream", type=['wav'], label_visibility="collapsed")
+        uploaded_audio = st.file_uploader("Upload audio (WAV)", type=['wav'], label_visibility="collapsed")
         
         if uploaded_audio:
             st.audio(uploaded_audio)
@@ -208,7 +254,12 @@ with tab2:
                 with st.status("Analyzing temporal features...", expanded=True) as status:
                     # 1. Encode Main
                     status.write("Generating Spectrogram...")
-                    z_audio, spec = process_audio(uploaded_audio, audio_ae)
+                    try:
+                        z_audio, spec = process_audio(uploaded_audio, audio_ae)
+                    except Exception as e:
+                        st.error(f"Audio processing failed: {e}")
+                        st.info("Tip: Ensure the audio is a valid WAV file with sufficient duration.")
+                        st.stop()
                     
                     # 2. Robustness Logic
                     if enable_robust:
@@ -218,20 +269,27 @@ with tab2:
                         speeds = [0.9, 1.0, 1.1]
                         votes = {}
                         c_objs = {}
-                        for speed in speeds:
-                            y_stretched = librosa.effects.time_stretch(y, rate=speed)
-                            y_trim, _ = librosa.effects.trim(y_stretched)
-                            mel_spec = librosa.feature.melspectrogram(y=y_trim, sr=sr, n_mels=Config.AUDIO_SPEC_SIZE, fmax=8000)
-                            mel_spec_db = librosa.power_to_db(mel_spec, ref=np.max)
-                            spec_norm = (mel_spec_db - mel_spec_db.min()) / (mel_spec_db.max() - mel_spec_db.min() + 1e-6)
-                            spec_t = torch.tensor(spec_norm).float().unsqueeze(0).unsqueeze(0)
-                            spec_resized = torch.nn.functional.interpolate(spec_t, size=(Config.AUDIO_SPEC_SIZE, Config.AUDIO_SPEC_SIZE))
-                            z_p = audio_ae.get_encoding(spec_resized.to(Config.DEVICE)).cpu().numpy()[0]
-                            top_k = brain.get_cortex('audio').node_manager.get_top_k_clusters(z_p, k=3)
-                            for rank, (clus, dist) in enumerate(top_k):
-                                weight = (3 - rank) * (1.0 - dist)
-                                votes[clus.name] = votes.get(clus.name, 0) + weight
-                                c_objs[clus.name] = clus
+                        
+                        with torch.no_grad():  # Prevent gradient computation for memory efficiency
+                            for speed in speeds:
+                                y_stretched = librosa.effects.time_stretch(y, rate=speed)
+                                y_trim, _ = librosa.effects.trim(y_stretched)
+                                mel_spec = librosa.feature.melspectrogram(y=y_trim, sr=sr, n_mels=Config.AUDIO_SPEC_SIZE, fmax=8000)
+                                mel_spec_db = librosa.power_to_db(mel_spec, ref=np.max)
+                                spec_norm = (mel_spec_db - mel_spec_db.min()) / (mel_spec_db.max() - mel_spec_db.min() + 1e-6)
+                                # Use from_numpy for zero-copy tensor creation
+                                spec_t = torch.from_numpy(spec_norm.astype(np.float32)).unsqueeze(0).unsqueeze(0)
+                                spec_resized = torch.nn.functional.interpolate(spec_t, size=(Config.AUDIO_SPEC_SIZE, Config.AUDIO_SPEC_SIZE))
+                                z_p = audio_ae.get_encoding(spec_resized.to(Config.DEVICE)).cpu().numpy()[0]
+                                top_k = brain.get_cortex('audio').node_manager.get_top_k_clusters(z_p, k=3)
+                                for rank, (clus, dist) in enumerate(top_k):
+                                    weight = (3 - rank) * (1.0 - dist)
+                                    votes[clus.name] = votes.get(clus.name, 0) + weight
+                                    c_objs[clus.name] = clus
+                        
+                        # Clear CUDA cache after batch processing
+                        if Config.DEVICE == 'cuda':
+                            torch.cuda.empty_cache()
                         
                         sorted_votes = sorted(votes.items(), key=lambda x: x[1], reverse=True)
                         final_candidates = [(c_objs[name], 1.0 - (score/10.0)) for name, score in sorted_votes[:3]]
