@@ -105,9 +105,9 @@ streamlit run web_app/app.py
 ## 🧩 Technical Details
 
 ### TKBA Algorithm
-The **Temporal Knowledge-Based Architecture** uses a modified Correntropy Induced Metric (CIM) to determine similarity.
+The **Topological Kernel Bayesian ART** uses a modified Correntropy Induced Metric (CIM) to determine similarity.
 - **Resonance**: If a new input is close enough to an existing node (within `vigilance` threshold), the node's position is updated.
 - **Novelty**: If no match is found, a new node is created.
 
-### Cross-Domain Association
+### Convergence Divergence Zones
 The **CDZ** uses a competitive Hebbian learning rule. When a visual node and an audio node fire deeply within a temporal window, their connection is strengthened. Connections are normalized to prevent unbounded growth, and "old" weak connections are pruned (Anti-Hebbian).
